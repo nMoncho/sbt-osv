@@ -62,7 +62,7 @@ lazy val root = (project in file("."))
         // and to be able to use glob expressions on scripted tests due to
         // SBT 1.x and 2.x target files being on different paths
         case "2.12" => "1.10.7"
-        case "3" => "2.0.0"
+        case _ => "2.1.0"
       }
     },
     javacOptions ++= {
@@ -71,7 +71,7 @@ lazy val root = (project in file("."))
         case "3" => Seq("-source", "17", "-target", "17")
       }
     },
-    crossScalaVersions += "3.8.4",
+    crossScalaVersions += "3.9.0",
     scriptedLaunchOpts := {
       scriptedLaunchOpts.value ++
       Seq("-Xmx1024M", "-Dplugin.version=" + version.value)
