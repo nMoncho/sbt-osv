@@ -5,12 +5,7 @@ on:
     branches: [ "main" ]
 
 permissions:
-  contents: write
-
-env:
-  LOG_LEVEL: INFO
-  DATA_DIRECTORY: /tmp/cve-data
-  CI: true
+  contents: read
 
 jobs:
   build:
@@ -31,21 +26,6 @@ jobs:
       - name: Check formatting, scalafix, and headers
         run: sbt styleCheck
 
-      - name: Restore CVE Database
-        id: restore-cve-db
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: /tmp/cve-data
-          key: ${{ runner.os }}-cve-cache
-
       - name: Test Coverage
         run: sbt testCoverage
 
-      - name: Save generated CVE Database
-        id: save-cve-db
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: /tmp/cve-data
-          key: ${{ runner.os }}-cve-cache
-          restore-keys: |
-            ${{ runner.os }}-cve-cache
