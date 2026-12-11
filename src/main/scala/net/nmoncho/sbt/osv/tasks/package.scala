@@ -6,6 +6,8 @@
 
 package net.nmoncho.sbt.osv
 
+import java.time.Clock
+
 import scala.util.control.NonFatal
 
 import net.nmoncho.sbt.osv.settings.EngineSettings
@@ -128,7 +130,7 @@ package object tasks {
       outputDir: File,
       reportFormats: Seq[ReportGenerator],
       summaryReport: SummaryReport
-  )(implicit log: Logger): Engine.ScanResult = {
+  )(implicit log: Logger, clock: Clock): Engine.ScanResult = {
     val deps = getDependencies(dependencies)
 
     log.info("Scanning following dependencies: ")
@@ -153,6 +155,9 @@ package object tasks {
     // Always surface what was found, whether or not the build is going to fail, so a
     // default (never-fail) run does not look like a clean bill of health.
     reportFindings(projectName, result, failCvssScore, summaryReport)
+
+    // Warn before any failure: an expired rule is the likely reason a finding reappeared
+    warnExpiredSuppressions(result.expiredSuppressions)
 
     failOnFoundVulnerabilities(failCvssScore, result)
 
@@ -186,6 +191,17 @@ package object tasks {
       log.warn(s"\n\n$header\n\n$summary\nSee the OSV report for more details.\n")
     }
   }
+
+  /** Warns once per expired rule, regardless of flags, so expiry is never silent.
+    *
+    * e.g. `Suppression [CVE-1234-5678] expired on [2026-12-10] (source: build)`
+    */
+  private def warnExpiredSuppressions(expired: Set[SuppressionRule])(implicit log: Logger): Unit =
+    expired.toSeq.sortBy(_.name).foreach { rule =>
+      log.warn(
+        s"Suppression [${rule.name}] expired on [${rule.untilLabel.getOrElse("")}] (source: ${rule.source})"
+      )
+    }
 
   private def getDependencies(
       checkClasspath: Set[Attributed[File]]

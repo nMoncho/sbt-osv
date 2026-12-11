@@ -1,0 +1,9 @@
+# Active rule: finding suppressed, rule used
+> set osvSuppressions := Suppressions.active
+> osvScan fail-on-unused-suppressions
+> reportLacks GHSA-p66x-2cv9-qq3v
+
+# Expired rule: finding reappears; an expired rule is not "unused"
+> set osvSuppressions := Suppressions.expired
+> osvScan fail-on-unused-suppressions
+> reportHas GHSA-p66x-2cv9-qq3v

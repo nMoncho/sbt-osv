@@ -7,6 +7,8 @@
 package net.nmoncho.sbt.osv
 package tasks
 
+import java.time.Clock
+
 import net.nmoncho.sbt.osv.Keys.osvSkip
 import net.nmoncho.sbt.osv.Keys.osvSuppressions
 import net.nmoncho.sbt.osv.settings.SuppressionSettings
@@ -36,6 +38,7 @@ object GenerateSuppressions {
             dependencies
           )
 
+          // No expiry filtering here: the Engine sorts active from expired rules
           (suppressions ++ buildSuppressions ++ importedPackagedSuppressions).toSet
         }
     }
@@ -76,6 +79,8 @@ object GenerateSuppressions {
     */
   def exportPackagedSuppressions(): Def.Initialize[Task[Seq[File]]] = Def.taskDyn {
     implicit val log: Logger = streams.value.log
+    // `@until` is written in the user's local time
+    implicit val clock: Clock = Clock.systemDefaultZone()
 
     val source                   = projectID.value.toString()
     val settings                 = osvSuppressions.value
@@ -115,7 +120,8 @@ object GenerateSuppressions {
       settings: SuppressionSettings,
       source: String
   )(
-      implicit log: Logger
+      implicit log: Logger,
+      clock: Clock
   ): Boolean = {
     val buildSuppressions = settings.suppressions
 
@@ -133,6 +139,13 @@ object GenerateSuppressions {
       } else {
         rule
       }
+    }
+
+    // Expired rules are exported anyway: consumers evaluate expiry with their own clock
+    rules.filterNot(_.isActive).foreach { rule =>
+      log.debug(
+        s"Exporting expired suppression [${rule.name}] (until: ${rule.untilLabel.getOrElse("")})"
+      )
     }
 
     if (rules.nonEmpty) {

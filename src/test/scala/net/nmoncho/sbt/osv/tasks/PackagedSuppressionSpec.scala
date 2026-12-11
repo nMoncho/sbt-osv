@@ -10,17 +10,43 @@ package tasks
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets.UTF_8
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+
+import scala.collection.mutable.ListBuffer
 
 import net.nmoncho.sbt.osv.settings.SuppressionSettings
 import net.nmoncho.sbt.osv.settings.SuppressionSettings.PackagedFilter
 import sbt.Logger
 import sbt.internal.util.Attributed
+import sbt.util.Level
 
 class PackagedSuppressionSpec extends munit.FunSuite {
 
   implicit val log: Logger = Logger.Null
+
+  // Fixed clock so `@until` expiry checks don't depend on wall time
+  private val Now                   = Instant.parse("2026-01-01T00:00:00Z")
+  private val NowLocal              = LocalDateTime.ofInstant(Now, ZoneOffset.UTC)
+  private implicit val clock: Clock = Clock.fixed(Now, ZoneOffset.UTC)
+
+  /** Captures debug messages so export logging can be asserted. */
+  private class RecordingLogger extends sbt.util.Logger {
+    val debugs: ListBuffer[String] = ListBuffer.empty[String]
+
+    override def log(level: Level.Value, message: => String): Unit = {
+      if (level == Level.Debug) {
+        debugs += message
+      }
+      ()
+    }
+    override def success(message: => String): Unit = ()
+    override def trace(t: => Throwable): Unit      = ()
+  }
 
   private def tempFile(suffix: String): File = {
     val f = File.createTempFile("osv-test", suffix)
@@ -119,5 +145,48 @@ class PackagedSuppressionSpec extends munit.FunSuite {
       rules.exists(_.source == "producer-lib"),
       s"source should survive the round-trip: $rules"
     )
+  }
+
+  test("writeExportSuppressions keeps an expired rule and logs it at debug") {
+    implicit val log: RecordingLogger = new RecordingLogger
+    val out                           = tempFile(".osvignore")
+    val expired                       = NowLocal.minusDays(1)
+    val settings                      = SuppressionSettings(
+      file            = missingFile,
+      suppressions    = Set(SuppressionRule("CVE-2021-1234", "old", "", Some(expired))),
+      packagedEnabled = true,
+      packagedFilter  = PackagedFilter.WhitelistAll
+    )
+
+    assert(GenerateSuppressions.writeExportSuppressions(out, settings, "my-lib"))
+
+    assertEquals(SuppressionParser.parse(out).map(_.name), Set("CVE-2021-1234"))
+    assert(
+      log.debugs.exists(m => m.contains("CVE-2021-1234") && m.contains("expired")),
+      s"expired export should be logged at debug: ${log.debugs}"
+    )
+  }
+
+  test("round-trip: exported rule keeps its until through write and re-import") {
+    val exported       = tempFile(".osvignore")
+    val until          = NowLocal.plusDays(30).withNano(0)
+    val exportSettings = SuppressionSettings(
+      file            = missingFile,
+      suppressions    = Set(SuppressionRule("GHSA-aaaa-bbbb-cccc", "reviewed", "", Some(until))),
+      packagedEnabled = true,
+      packagedFilter  = PackagedFilter.WhitelistAll
+    )
+    assert(GenerateSuppressions.writeExportSuppressions(exported, exportSettings, "producer-lib"))
+
+    val jar            = jarWith(".osvignore", sbt.IO.read(exported))
+    val importSettings = exportSettings.copy(suppressions = Set.empty)
+
+    val rules =
+      GenerateSuppressions.collectImportedPackagedSuppressions(
+        importSettings,
+        Set(Attributed.blank(jar))
+      )
+
+    assertEquals(rules.map(_.until), Seq(Some(until)))
   }
 }

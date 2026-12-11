@@ -8,6 +8,7 @@ package net.nmoncho.sbt.osv
 
 import java.io.File
 import java.sql.Connection
+import java.time.Clock
 import java.util.concurrent.Executors
 
 import scala.concurrent.Await
@@ -42,7 +43,7 @@ trait Engine {
       failCvssScore: Double,
       dependencies: Set[Dependency],
       suppressions: Set[SuppressionRule]
-  )(implicit log: Logger): Engine.ScanResult
+  )(implicit log: Logger, clock: Clock): Engine.ScanResult
 
   /** Cleans up the scanner after use */
   def close(): Unit
@@ -99,12 +100,14 @@ object Engine {
     *
     * @param vulnerabilities detected vulnerabilities by its dependency
     * @param suppressed suppressed vulnerabilities
-    * @param unusedSuppressions unused suppressions
+    * @param unusedSuppressions active suppressions that matched nothing
+    * @param expiredSuppressions suppressions past their `until`, ignored by the scan
     */
   case class ScanResult(
       vulnerabilities: Map[Dependency, Set[Vulnerability]],
       suppressed: Set[Vulnerability],
-      unusedSuppressions: Set[SuppressionRule]
+      unusedSuppressions: Set[SuppressionRule],
+      expiredSuppressions: Set[SuppressionRule] = Set.empty
   )
 
   object ScanResult {
@@ -197,7 +200,7 @@ object Engine {
         failCvssScore: Double,
         dependencies: Set[Dependency],
         suppressions: Set[SuppressionRule]
-    )(implicit log: Logger): ScanResult = withAnalysisTimeout {
+    )(implicit log: Logger, clock: Clock): ScanResult = withAnalysisTimeout {
       val ((queries, toQuery), vulnerabilitiesInDB) = dependencies.foldLeft(
         Vector.empty[V1Query] -> Vector.empty[Dependency] -> Map
           .empty[Dependency, Set[Vulnerability]]
@@ -293,8 +296,10 @@ object Engine {
     private def processDependencies(
         vulnerabilities: Map[Dependency, Set[Vulnerability]],
         suppressions: Set[SuppressionRule]
-    ): ScanResult = {
-      val suppressionsByName = suppressions.view.map(s => s.name -> s).toMap
+    )(implicit clock: Clock): ScanResult = {
+      // Expired rules (past `until`) never suppress; they are reported apart, not as unused
+      val (active, expired)  = suppressions.partition(_.isActive)
+      val suppressionsByName = active.view.map(s => s.name -> s).toMap
 
       // A suppression rule matches a vulnerability by its primary OSV id OR any of
       // its aliases. OSV reports Maven-ecosystem advisories under a `GHSA-...` id
@@ -344,7 +349,8 @@ object Engine {
         vulnerabilities = processed,
         suppressed      = suppressed,
         // get unused suppressions by making the difference between used and all
-        unusedSuppressions = suppressions -- used
+        unusedSuppressions  = active -- used,
+        expiredSuppressions = expired
       )
     }
 

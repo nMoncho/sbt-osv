@@ -8,7 +8,10 @@ package net.nmoncho.sbt.osv
 
 import java.io.File
 import java.sql.Connection
+import java.time.Clock
 import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 
 import net.nmoncho.sbt.osv.api.OsvVulnerability
 import net.nmoncho.sbt.osv.api.RpcStatus
@@ -28,6 +31,10 @@ import sbt.Logger
 class EngineSpec extends munit.FunSuite {
 
   implicit val log: Logger = Logger.Null
+
+  // Fixed clock so `@until` expiry checks don't depend on wall time
+  private val Now                   = Instant.parse("2026-01-01T00:00:00Z")
+  private implicit val clock: Clock = Clock.fixed(Now, ZoneOffset.UTC)
 
   test("queries not found in the cache should be queried against the client") {
     val client       = mock(classOf[Client])
@@ -196,6 +203,85 @@ class EngineSpec extends munit.FunSuite {
     )
     assert(result.suppressed.isEmpty)
     assertEquals(result.unusedSuppressions, Set(ruleThatMatchesNothing))
+  }
+
+  // -------------------------------------------------------------------------
+  // Expired suppressions (`@until` in the past) never suppress
+  // -------------------------------------------------------------------------
+
+  private val NowLocal = LocalDateTime.ofInstant(Now, ZoneOffset.UTC)
+
+  private def expiredRule(name: String): SuppressionRule =
+    SuppressionRule(name, "", "", Some(NowLocal.minusDays(1)))
+
+  test("an expired rule matching the primary id does not suppress") {
+    val engine = engineReturning(osvVuln("CVE-2022-1234"))
+
+    val result = engine.analyzeDependencies(
+      0.0,
+      Set(suppressionDep),
+      Set(expiredRule("CVE-2022-1234"))
+    )
+
+    assertEquals(
+      result.vulnerabilities.getOrElse(suppressionDep, Set.empty).map(_.id),
+      Set("CVE-2022-1234")
+    )
+    assert(result.suppressed.isEmpty)
+  }
+
+  test("an expired rule matching an alias does not suppress") {
+    val engine = engineReturning(osvVuln("GHSA-aaaa-bbbb-cccc", "CVE-2022-1234"))
+
+    val result = engine.analyzeDependencies(
+      0.0,
+      Set(suppressionDep),
+      Set(expiredRule("CVE-2022-1234"))
+    )
+
+    assertEquals(
+      result.vulnerabilities.getOrElse(suppressionDep, Set.empty).map(_.id),
+      Set("GHSA-aaaa-bbbb-cccc")
+    )
+    assert(result.suppressed.isEmpty)
+  }
+
+  test("an expired rule is reported as expired, not unused") {
+    val expired = expiredRule("CVE-9999-0000")
+    val engine  = engineReturning(osvVuln("CVE-2022-1234"))
+
+    val result = engine.analyzeDependencies(0.0, Set(suppressionDep), Set(expired))
+
+    assertEquals(result.expiredSuppressions, Set(expired))
+    assertEquals(result.unusedSuppressions, Set.empty[SuppressionRule])
+  }
+
+  test("an active rule wins over an expired rule with the same name") {
+    val active  = rule("CVE-2022-1234")
+    val expired = expiredRule("CVE-2022-1234")
+    val engine  = engineReturning(osvVuln("CVE-2022-1234"))
+
+    val result = engine.analyzeDependencies(0.0, Set(suppressionDep), Set(active, expired))
+
+    assertEquals(result.suppressed.map(_.id), Set("CVE-2022-1234"))
+    assertEquals(result.unusedSuppressions, Set.empty[SuppressionRule])
+    assertEquals(result.expiredSuppressions, Set(expired))
+  }
+
+  test("with active and expired rules, only active ones are used") {
+    val active  = rule("CVE-2022-1234")
+    val expired = expiredRule("CVE-2022-5678")
+    val engine  = engineReturning(osvVuln("CVE-2022-1234"), osvVuln("CVE-2022-5678"))
+
+    val result = engine.analyzeDependencies(0.0, Set(suppressionDep), Set(active, expired))
+
+    assertEquals(result.suppressed.map(_.id), Set("CVE-2022-1234"))
+    assertEquals(
+      result.vulnerabilities.getOrElse(suppressionDep, Set.empty).map(_.id),
+      Set("CVE-2022-5678")
+    )
+    assertEquals(result.unusedSuppressions, Set.empty[SuppressionRule])
+    assertEquals(result.expiredSuppressions, Set(expired))
   }
 
   // -------------------------------------------------------------------------

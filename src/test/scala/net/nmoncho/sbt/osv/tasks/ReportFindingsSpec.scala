@@ -8,6 +8,9 @@ package net.nmoncho.sbt.osv
 package tasks
 
 import java.io.File
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 
 import scala.collection.mutable.ListBuffer
 
@@ -26,6 +29,10 @@ class ReportFindingsSpec extends munit.FunSuite {
     override def success(message: => String): Unit                 = { messages += message; () }
     override def trace(t: => Throwable): Unit                      = ()
   }
+
+  // Fixed clock so `@until` expiry checks don't depend on wall time
+  private val Now                   = Instant.parse("2026-01-01T00:00:00Z")
+  private implicit val clock: Clock = Clock.fixed(Now, ZoneOffset.UTC)
 
   private val dep = Dependency("org", "artifact", "1.0", new File("artifact-1.0.jar"))
 
@@ -46,7 +53,7 @@ class ReportFindingsSpec extends munit.FunSuite {
         failCvssScore: Double,
         dependencies: Set[Dependency],
         suppressions: Set[SuppressionRule]
-    )(implicit log: sbt.Logger): Engine.ScanResult = result
+    )(implicit log: sbt.Logger, clock: Clock): Engine.ScanResult = result
 
     override def close(): Unit = ()
 

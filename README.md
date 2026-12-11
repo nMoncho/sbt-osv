@@ -183,7 +183,7 @@ osvSuppressions := SuppressionSettings(
 | Field             | Type                   | Default        | Description                                                                                                                                                        |
 |-------------------|------------------------|----------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `file`            | `File`                 | `.osvignore`   | Path to an `.osvignore` suppression file (see [Suppression Files](#suppression-files)).                                                                            |
-| `suppressions`    | `Set[SuppressionRule]` | `Set.empty`    | Inline suppression rules defined directly in `build.sbt`. Each rule has a `name` (vulnerability ID), optional `comments`, and optional `source`.                   |
+| `suppressions`    | `Set[SuppressionRule]` | `Set.empty`    | Inline suppression rules defined directly in `build.sbt`. Each rule has a `name` (vulnerability ID), optional `comments`, optional `source`, and optional `until` (`Option[LocalDateTime]`, inclusive expiry). |
 | `packagedEnabled` | `Boolean`              | `false`        | When `true`, the plugin looks inside dependency JARs for bundled `.osvignore` files and imports their rules (see [Packaged Suppressions](#packaged-suppressions)). |
 | `packagedFilter`  | `PackagedFilter`       | `BlacklistAll` | Predicate that decides which dependency JARs are allowed to contribute packaged suppression rules.                                                                 |
 
@@ -210,12 +210,15 @@ Each entry in the file is a block separated by a blank line:
 ```
 # Optional comment describing why this is suppressed
 # @source: name-of-the-jar-that-introduced-this-rule (optional)
+# @until: 2026-12-31 (optional)
 CVE-1234-5678
 ```
 
 Rules:
 - Lines starting with `#` are comments.
 - Lines starting with `# @source:` record where the rule came from.
+- Lines starting with `# @until:` set an expiry: `yyyy-MM-dd` (inclusive, through end of day)
+  or `yyyy-MM-ddTHH:mm[:ss]`. Past it, the rule no longer suppresses.
 - The first non-comment line is the vulnerability ID (e.g. a CVE or GHSA identifier).
 - Multiple rules can be listed consecutively without blank lines between them.
 

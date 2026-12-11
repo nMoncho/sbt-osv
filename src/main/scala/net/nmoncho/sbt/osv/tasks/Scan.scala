@@ -7,6 +7,8 @@
 package net.nmoncho.sbt.osv
 package tasks
 
+import java.time.Clock
+
 import scala.util.Failure
 import scala.util.Success
 import scala.util.Try
@@ -26,6 +28,8 @@ object Scan {
   def apply(): Def.Initialize[InputTask[Unit]] = Def
     .inputTaskDyn {
       implicit val log: Logger = streams.value.log
+      // `@until` is written in the user's local time
+      implicit val clock: Clock = Clock.systemDefaultZone()
 
       val arguments                = argumentsParser.parsed
       val singleReport             = arguments.contains(ParseOptions.SingleReport)

@@ -6,6 +6,8 @@
 
 package net.nmoncho.sbt.osv.tasks
 
+import java.time.Clock
+
 import net.nmoncho.sbt.osv.Keys.osvSkip
 import net.nmoncho.sbt.osv.SuppressionRule
 import sbt.Keys._
@@ -23,6 +25,8 @@ object ListSuppressions {
 
   def apply(): Def.Initialize[InputTask[Unit]] = Def.inputTaskDyn {
     implicit val log: Logger = streams.value.log
+    // `@until` is written in the user's local time
+    implicit val clock: Clock = Clock.systemDefaultZone()
 
     Def
       .task {
@@ -37,7 +41,7 @@ object ListSuppressions {
         rules.foreach { case (name, rules) =>
           if (rules.nonEmpty) {
             log.info(s"Suppression rules added for [$name]")
-            rules.foreach(rule => log.info(s"\t$rule"))
+            rules.foreach(rule => log.info(s"\t$rule${expiredMark(rule)}"))
             log.info("\n\n")
           } else {
             log.info(s"No suppression rules added for [$name]")
@@ -47,6 +51,17 @@ object ListSuppressions {
       }
       .tag(NonParallel)
   }
+
+  /** Marks rules past their `until`, which the scan ignores.
+    *
+    * e.g. ` [EXPIRED on 2026-12-10]`
+    */
+  private def expiredMark(rule: SuppressionRule)(implicit clock: Clock): String =
+    if (rule.isActive) {
+      ""
+    } else {
+      s" [EXPIRED on ${rule.untilLabel.getOrElse("")}]"
+    }
 
   private lazy val suppressionRulesFilter = Def.settingDyn {
     suppressionRulesTask

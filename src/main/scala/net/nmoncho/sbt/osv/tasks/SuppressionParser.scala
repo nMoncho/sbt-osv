@@ -7,13 +7,19 @@
 package net.nmoncho.sbt.osv
 package tasks
 
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+
 import scala.jdk.CollectionConverters._
+import scala.util.Try
 
 import sbt.File
 
 object SuppressionParser {
 
   private val SourcePrefix  = "# @source:"
+  private val UntilPrefix   = "# @until:"
   private val CommentPrefix = "#"
 
   /** Parses a suppression file
@@ -52,6 +58,10 @@ object SuppressionParser {
           .filterNot(_.trim.isBlank)
           .map(_.replaceAll("\n", ""))
           .map(comments => s"${SourcePrefix}${comments}"),
+        rule.untilLabel
+          .filterNot(_.trim.isBlank)
+          .map(_.replaceAll("\n", ""))
+          .map(until => s"${UntilPrefix}${until}"),
         Option(rule.name)
           .filterNot(_.trim.isBlank)
       ).flatten
@@ -132,8 +142,11 @@ object SuppressionParser {
     val trimmed = lines.map(_.trim).filter(_.nonEmpty)
 
     val sourceLines  = trimmed.filter(_.startsWith(SourcePrefix))
+    val untilLines   = trimmed.filter(_.startsWith(UntilPrefix))
     val commentLines =
-      trimmed.filter(l => l.startsWith(CommentPrefix) && !l.startsWith(SourcePrefix))
+      trimmed.filter(l =>
+        l.startsWith(CommentPrefix) && !l.startsWith(SourcePrefix) && !l.startsWith(UntilPrefix)
+      )
     val nameLines = trimmed.filterNot(_.startsWith(CommentPrefix))
 
     if (nameLines.isEmpty) {
@@ -142,6 +155,8 @@ object SuppressionParser {
       Left(s"Multiple name candidates found in block: ${nameLines.mkString(", ")}")
     } else if (sourceLines.size > 1) {
       Left(s"Multiple @source entries found in block: ${sourceLines.mkString(", ")}")
+    } else if (untilLines.size > 1) {
+      Left(s"Multiple @until entries found in block: ${untilLines.mkString(", ")}")
     } else {
       val name   = nameLines.head
       val source = sourceLines.headOption
@@ -151,9 +166,26 @@ object SuppressionParser {
         .map(_.stripPrefix(CommentPrefix).trim)
         .mkString("\n")
 
-      Right(SuppressionRule(name = name, comments = comments, source = source))
+      // Malformed `@until` becomes a Left, so `parseLines` collects it with the other errors
+      val until = untilLines.headOption
+        .map(l => parseUntil(l.stripPrefix(UntilPrefix).trim, name).map(Option(_)))
+        .getOrElse(Right(None))
+
+      until.map(u => SuppressionRule(name = name, comments = comments, source = source, until = u))
     }
 
   }
+
+  /** Parses an `@until` value, either a date-time or a date.
+    *
+    * e.g. `2026-12-10T15:30` or `2026-12-10` (end of day, inclusive)
+    */
+  private def parseUntil(value: String, name: String): Either[String, LocalDateTime] =
+    Try(LocalDateTime.parse(value))
+      .orElse(Try(LocalDate.parse(value).atTime(LocalTime.MAX)))
+      .toOption
+      .toRight(
+        s"Invalid @until value [$value] for [$name]; expected yyyy-MM-dd or yyyy-MM-ddTHH:mm[:ss]"
+      )
 
 }

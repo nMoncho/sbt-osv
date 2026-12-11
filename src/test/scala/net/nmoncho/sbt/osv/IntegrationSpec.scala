@@ -7,6 +7,9 @@
 package net.nmoncho.sbt.osv
 
 import java.io.File
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 
 import net.nmoncho.sbt.osv.api.v1.Client
 import net.nmoncho.sbt.osv.api.v1.StubOsvServer
@@ -22,6 +25,10 @@ import sbt.Logger
 class IntegrationSpec extends munit.FunSuite {
 
   implicit val log: Logger = Logger.Null
+
+  // Fixed clock so `@until` expiry checks don't depend on wall time
+  private val Now                   = Instant.parse("2026-01-01T00:00:00Z")
+  private implicit val clock: Clock = Clock.fixed(Now, ZoneOffset.UTC)
 
   private def engine(baseUrl: String): Engine.Default =
     new Engine.Default(
